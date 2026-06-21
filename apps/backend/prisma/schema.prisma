@@ -1,0 +1,496 @@
+// ================================================================
+// Prisma Schema — Sistema de RRHH Molinos del Higuamo
+// Provider: MongoDB (via Prisma ORM)
+// ================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+// ================================================================
+// AUTENTICACIÓN Y CONTROL DE ACCESO
+// ================================================================
+
+model Rol {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  nombre      String   @unique // Administrador | SoporteTecnico | Empleado | Candidato
+  descripcion String?
+  createdAt   DateTime @default(now())
+
+  usuarios   Usuario[]
+  rolPermisos RolPermiso[]
+
+  @@map("roles")
+}
+
+model Permiso {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  nombre      String   @unique
+  descripcion String?
+  createdAt   DateTime @default(now())
+
+  rolPermisos RolPermiso[]
+
+  @@map("permisos")
+}
+
+model RolPermiso {
+  id        String @id @default(auto()) @map("_id") @db.ObjectId
+  rolId     String @db.ObjectId
+  permisoId String @db.ObjectId
+
+  rol     Rol     @relation(fields: [rolId], references: [id])
+  permiso Permiso @relation(fields: [permisoId], references: [id])
+
+  @@unique([rolId, permisoId])
+  @@map("rol_permisos")
+}
+
+model Usuario {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  nombre       String
+  apellido     String
+  correo       String   @unique
+  passwordHash String
+  rolId        String   @db.ObjectId
+  estado       String   @default("activo") // activo | inactivo
+  fechaCreacion DateTime @default(now())
+  ultimoLogin  DateTime?
+
+  rol           Rol             @relation(fields: [rolId], references: [id])
+  refreshTokens RefreshToken[]
+  candidato     Candidato?
+  notificaciones Notificacion[]
+  auditLogs     AuditLog[]
+
+  @@map("usuarios")
+}
+
+model RefreshToken {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  usuarioId  String   @db.ObjectId
+  token      String   @unique
+  expiraEn   DateTime
+  revocado   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+// ================================================================
+// ESTRUCTURA ORGANIZACIONAL
+// ================================================================
+
+model Fabrica {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  nombre    String
+  direccion String?
+  telefono  String?
+  correo    String?
+  createdAt DateTime @default(now())
+
+  departamentos Departamento[]
+
+  @@map("fabricas")
+}
+
+model Departamento {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  fabricaId   String   @db.ObjectId
+  nombre      String
+  descripcion String?
+  createdAt   DateTime @default(now())
+
+  fabrica   Fabrica    @relation(fields: [fabricaId], references: [id])
+  puestos   Puesto[]
+  vacantes  Vacante[]
+  empleados Empleado[]
+
+  @@map("departamentos")
+}
+
+model Puesto {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  departamentoId String  @db.ObjectId
+  nombrePuesto  String
+  descripcion   String?
+  salarioBase   Float?
+  createdAt     DateTime @default(now())
+
+  departamento Departamento @relation(fields: [departamentoId], references: [id])
+  vacantes     Vacante[]
+  empleados    Empleado[]
+  cursos       Curso[]      // cursos asignados automáticamente a este puesto
+
+  @@map("puestos")
+}
+
+// ================================================================
+// CANDIDATOS Y EMPLEADOS
+// ================================================================
+
+model Candidato {
+  id                       String   @id @default(auto()) @map("_id") @db.ObjectId
+  usuarioId                String   @unique @db.ObjectId
+  nombres                  String
+  apellidos                String
+  cedula                   String?  @unique
+  correo                   String
+  telefono                 String?
+  direccion                String?
+  fechaNacimiento          DateTime?
+  experienciaLaboralResumen String?
+  estadoPostulacionGeneral  String?  @default("disponible") // disponible | en_proceso | contratado | descartado
+  fechaRegistro            DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  usuario        Usuario             @relation(fields: [usuarioId], references: [id])
+  documentos     DocumentoCandidato[]
+  postulaciones  Postulacion[]
+  analisis       AnalisisIA[]
+  inscripciones  InscripcionCurso[]
+  intentos       IntentoEvaluacion[]
+  empleadoOrigen Empleado?           @relation("CandidatoEmpleado")
+
+  @@map("candidatos")
+}
+
+model Empleado {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  candidatoOrigenId String?  @unique @db.ObjectId // si fue contratado desde el sistema
+  departamentoId    String   @db.ObjectId
+  puestoId          String   @db.ObjectId
+  codigoEmpleado    String   @unique
+  fechaIngreso      DateTime
+  salarioActual     Float?
+  estado            String   @default("activo") // activo | inactivo | suspendido
+
+  candidatoOrigen Candidato?         @relation("CandidatoEmpleado", fields: [candidatoOrigenId], references: [id])
+  departamento    Departamento       @relation(fields: [departamentoId], references: [id])
+  puesto          Puesto             @relation(fields: [puestoId], references: [id])
+  inscripciones   InscripcionCurso[]
+  intentos        IntentoEvaluacion[]
+
+  @@map("empleados")
+}
+
+// ================================================================
+// RECLUTAMIENTO
+// ================================================================
+
+model Vacante {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  departamentoId        String   @db.ObjectId
+  puestoId              String   @db.ObjectId
+  titulo                String
+  descripcion           String
+  requisitosAcademicos  String?
+  experienciaRequerida  String?
+  habilidadesRequeridas String[]
+  ubicacion             String?
+  salarioOfrecido       Float?
+  fechaPublicacion      DateTime @default(now())
+  fechaCierre           DateTime?
+  estado                String   @default("abierta") // abierta | cerrada | pausada
+  creadoPorUsuarioId    String   @db.ObjectId
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  departamento  Departamento      @relation(fields: [departamentoId], references: [id])
+  puesto        Puesto            @relation(fields: [puestoId], references: [id])
+  postulaciones Postulacion[]
+  criterios     CriterioVacante[]
+  analisisIA    AnalisisIA[]
+  evaluaciones  Evaluacion[]
+
+  @@map("vacantes")
+}
+
+model CriterioVacante {
+  id            String @id @default(auto()) @map("_id") @db.ObjectId
+  vacanteId     String @db.ObjectId
+  tipo          String // academico | experiencia | habilidad | certificacion
+  valorEsperado String
+  peso          Float  @default(1.0) // ponderación del criterio (0-1)
+
+  vacante Vacante @relation(fields: [vacanteId], references: [id], onDelete: Cascade)
+
+  @@map("criterios_vacante")
+}
+
+model Postulacion {
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  candidatoId      String   @db.ObjectId
+  vacanteId        String   @db.ObjectId
+  fechaPostulacion DateTime @default(now())
+  estado           String   @default("Pendiente") // Pendiente | EnProceso | Aprobado | Rechazado
+  observacionesRRHH String?
+  updatedAt        DateTime @updatedAt
+
+  candidato  Candidato    @relation(fields: [candidatoId], references: [id])
+  vacante    Vacante      @relation(fields: [vacanteId], references: [id])
+  analisisIA AnalisisIA[]
+
+  @@unique([candidatoId, vacanteId])
+  @@map("postulaciones")
+}
+
+// ================================================================
+// DOCUMENTOS Y ANÁLISIS IA
+// ================================================================
+
+model DocumentoCandidato {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  candidatoId   String   @db.ObjectId
+  tipo          String   // CV | Cedula | Certificado | Titulo | ConstanciaLaboral | Otro
+  storagePath   String   // ruta local o S3 key
+  nombreArchivo String
+  mimeType      String
+  tamanioBytes  Int
+  fechaCarga    DateTime @default(now())
+
+  candidato  Candidato    @relation(fields: [candidatoId], references: [id])
+  analisisIA AnalisisIA[]
+
+  @@map("documentos_candidato")
+}
+
+model AnalisisIA {
+  id                       String   @id @default(auto()) @map("_id") @db.ObjectId
+  candidatoId              String   @db.ObjectId
+  postulacionId            String?  @db.ObjectId
+  vacanteId                String?  @db.ObjectId
+  documentoOrigenId        String   @db.ObjectId
+  textoExtraido            String?
+  habilidadesDetectadas    String[]
+  experienciaDetectada     String?
+  formacionDetectada       String?
+  puntuacionCompatibilidad Float?   // 0-100
+  recomendacion            String?  // Continuar | NoContinuar | RevisarManual
+  observacionesIA          String?
+  // Decisión del administrador
+  decisionAdmin            String?  // Aprobado | Rechazado | Pendiente
+  observacionesAdmin       String?
+  adminUsuarioId           String?  @db.ObjectId
+  fechaDecision            DateTime?
+  // Estado del job asíncrono
+  estadoJob                String   @default("pending") // pending | processing | done | failed
+  errorMessage             String?
+  jobId                    String?  @unique
+  fechaAnalisis            DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  candidato       Candidato          @relation(fields: [candidatoId], references: [id])
+  postulacion     Postulacion?       @relation(fields: [postulacionId], references: [id])
+  vacante         Vacante?           @relation(fields: [vacanteId], references: [id])
+  documentoOrigen DocumentoCandidato @relation(fields: [documentoOrigenId], references: [id])
+
+  @@map("analisis_ia")
+}
+
+// ================================================================
+// CAPACITACIÓN E INDUCCIÓN
+// ================================================================
+
+model Curso {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  nombre          String
+  descripcion     String?
+  duracionHoras   Float?
+  modalidad       String   @default("virtual") // virtual | presencial | mixto
+  puestoObjetivoId String? @db.ObjectId // para inscripción automática por puesto
+  tipo            String   @default("capacitacion") // capacitacion | induccion
+  estado          String   @default("activo") // activo | inactivo
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  puestoObjetivo Puesto?            @relation(fields: [puestoObjetivoId], references: [id])
+  materiales     MaterialCurso[]
+  inscripciones  InscripcionCurso[]
+  evaluaciones   Evaluacion[]
+
+  @@map("cursos")
+}
+
+model MaterialCurso {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  cursoId   String   @db.ObjectId
+  tipo      String   // video | pdf | presentacion | texto
+  titulo    String
+  url       String   // URL pública o ruta local
+  storagePath String? // si es archivo subido
+  orden     Int      @default(0)
+  duracion  Int?     // en segundos, para videos
+  createdAt DateTime @default(now())
+
+  curso     Curso             @relation(fields: [cursoId], references: [id], onDelete: Cascade)
+  progresos ProgresoMaterial[]
+
+  @@map("materiales_curso")
+}
+
+model InscripcionCurso {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  cursoId           String   @db.ObjectId
+  candidatoId       String?  @db.ObjectId
+  empleadoId        String?  @db.ObjectId
+  fechaAsignacion   DateTime @default(now())
+  porcentajeAvance  Float    @default(0)
+  fechaUltimoAcceso DateTime?
+  fechaCompletado   DateTime?
+  estado            String   @default("asignado") // asignado | en_progreso | completado
+
+  curso     Curso              @relation(fields: [cursoId], references: [id])
+  candidato Candidato?         @relation(fields: [candidatoId], references: [id])
+  empleado  Empleado?          @relation(fields: [empleadoId], references: [id])
+  progresos ProgresoMaterial[]
+
+  @@unique([cursoId, candidatoId])
+  @@unique([cursoId, empleadoId])
+  @@map("inscripciones_curso")
+}
+
+model ProgresoMaterial {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  inscripcionId String   @db.ObjectId
+  materialId    String   @db.ObjectId
+  completado    Boolean  @default(false)
+  fechaAcceso   DateTime @default(now())
+
+  inscripcion InscripcionCurso @relation(fields: [inscripcionId], references: [id], onDelete: Cascade)
+  material    MaterialCurso    @relation(fields: [materialId], references: [id])
+
+  @@unique([inscripcionId, materialId])
+  @@map("progreso_material")
+}
+
+// ================================================================
+// EVALUACIONES
+// ================================================================
+
+model Evaluacion {
+  id                       String   @id @default(auto()) @map("_id") @db.ObjectId
+  cursoId                  String?  @db.ObjectId
+  vacanteId                String?  @db.ObjectId
+  titulo                   String
+  descripcion              String?
+  puntuacionMinimaAprobacion Float  @default(70)
+  tiempoLimiteMinutos      Int?     // null = sin límite
+  estado                   String   @default("activo") // activo | inactivo
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  curso     Curso?              @relation(fields: [cursoId], references: [id])
+  vacante   Vacante?            @relation(fields: [vacanteId], references: [id])
+  preguntas Pregunta[]
+  intentos  IntentoEvaluacion[]
+
+  @@map("evaluaciones")
+}
+
+model Pregunta {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  evaluacionId String   @db.ObjectId
+  enunciado    String
+  tipo         String   @default("seleccion_multiple") // seleccion_multiple | verdadero_falso
+  puntaje      Float    @default(1)
+  orden        Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  evaluacion  Evaluacion        @relation(fields: [evaluacionId], references: [id], onDelete: Cascade)
+  opciones    OpcionPregunta[]
+  respuestas  RespuestaIntento[]
+
+  @@map("preguntas")
+}
+
+model OpcionPregunta {
+  id          String  @id @default(auto()) @map("_id") @db.ObjectId
+  preguntaId  String  @db.ObjectId
+  texto       String
+  esCorrecta  Boolean @default(false)
+  orden       Int     @default(0)
+
+  pregunta   Pregunta          @relation(fields: [preguntaId], references: [id], onDelete: Cascade)
+  respuestas RespuestaIntento[]
+
+  @@map("opciones_pregunta")
+}
+
+model IntentoEvaluacion {
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  evaluacionId       String    @db.ObjectId
+  candidatoId        String?   @db.ObjectId
+  empleadoId         String?   @db.ObjectId
+  fechaInicio        DateTime  @default(now())
+  fechaEnvio         DateTime?
+  puntuacionObtenida Float?
+  puntuacionMaxima   Float?
+  porcentaje         Float?    // puntuacionObtenida/puntuacionMaxima * 100
+  estado             String    @default("en_progreso") // en_progreso | Aprobado | Reprobado | RequiereRevision
+  updatedAt          DateTime  @updatedAt
+
+  evaluacion  Evaluacion        @relation(fields: [evaluacionId], references: [id])
+  candidato   Candidato?        @relation(fields: [candidatoId], references: [id])
+  empleado    Empleado?         @relation(fields: [empleadoId], references: [id])
+  respuestas  RespuestaIntento[]
+
+  @@map("intentos_evaluacion")
+}
+
+model RespuestaIntento {
+  id                  String  @id @default(auto()) @map("_id") @db.ObjectId
+  intentoId           String  @db.ObjectId
+  preguntaId          String  @db.ObjectId
+  opcionSeleccionadaId String  @db.ObjectId
+  esCorrecta          Boolean @default(false)
+
+  intento           IntentoEvaluacion @relation(fields: [intentoId], references: [id], onDelete: Cascade)
+  pregunta          Pregunta          @relation(fields: [preguntaId], references: [id])
+  opcionSeleccionada OpcionPregunta   @relation(fields: [opcionSeleccionadaId], references: [id])
+
+  @@unique([intentoId, preguntaId])
+  @@map("respuestas_intento")
+}
+
+// ================================================================
+// NOTIFICACIONES Y AUDITORÍA
+// ================================================================
+
+model Notificacion {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  usuarioId  String   @db.ObjectId
+  titulo     String
+  mensaje    String
+  tipo       String   @default("info") // info | exito | advertencia | error
+  leido      Boolean  @default(false)
+  enlace     String?  // URL de destino al hacer clic
+  fechaEnvio DateTime @default(now())
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@map("notificaciones")
+}
+
+model AuditLog {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  usuarioId       String?  @db.ObjectId
+  accion          String   // LOGIN | LOGOUT | CREAR | ACTUALIZAR | ELIMINAR | CAMBIAR_ESTADO | APROBAR_IA | etc.
+  entidadAfectada String?  // nombre del modelo/entidad
+  entidadId       String?  // ID del registro afectado
+  detalle         String?  // JSON con datos adicionales
+  ip              String?
+  userAgent       String?
+  fecha           DateTime @default(now())
+
+  usuario Usuario? @relation(fields: [usuarioId], references: [id])
+
+  @@map("audit_logs")
+}
